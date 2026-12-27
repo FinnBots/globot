@@ -1436,7 +1436,7 @@ function prepareTrip(s){ const L=LEVELS[s.level];
   s.trip=makeTrip(s.seeds[s.level], L, s.used); s.used.push(s.trip.start, s.trip.target);
   s.cur=s.trip.start; s.path=[s.cur]; s.moves=0; s.tripLeft=L.ms; s.lastMove=null; s.dealt=true; }
 function say(s, m, ms){ s.msg=m; s.msgT=ms||1800; }
-const onTrip = s => s.phase==='play' && s.dealt && s.beat==='';
+const onTrip = s => s.phase==='play' && s.dealt && s.beat==='' && !(s.redoT>0);
 /* the countries you can step to now, A–Z (the browser's buttons, the gates' choices) */
 function options(s){ return s.cur<0 ? [] : WORLD.adj[s.cur].slice().sort((a,b)=>name(a).localeCompare(name(b))); }
 
@@ -1458,7 +1458,14 @@ function next(s){ if (s.phase==='play' && s.beat==='clear'){ s.beatT=0; return {
 
 /* ---- TRIP END: arriving goes on; the moves or the clock end the run ---- */
 function tripBonus(level, movesLeft, secs){ return TRIP_PTS*(level+1) + MOVE_PTS*movesLeft + secs; }
+/* THE SECOND TRY (26 Dec 2026), free play only: one slip on the first two levels used to end the whole run. Once a run it now gives
+   the level back: out of time = more time, lost = the same level again. s.easy is set only by a free run. */
+const REDO_MS = 2800;
+function spare(s){ if (!s.easy || s.again || s.level>1) return false; s.again=true; return true; }
+function moreTime(s){ if (!spare(s)) return false; s.tripLeft=LEVELS[s.level].ms; say(s, 'TIME! Bot 2969 found you some more', 4500); return true; }
+function redo(s){ s.used.length-=2; prepareTrip(s); }
 function endTrip(s, arrived, why){
+  if (!arrived && spare(s)){ s.redoT=REDO_MS; say(s, 'OUT OF MOVES! Second try: the same trip again', 4500); return; }
   let bonus=0, secs=0; const left=s.trip.budget-s.moves;
   if (arrived){ secs=Math.floor(s.tripLeft/1000); bonus=tripBonus(s.level, left, secs); s.score+=bonus; s.trips++; }
   s.results.push({ level:s.level, arrived, why, bonus, secs, used:s.moves, left, par:s.trip.par });
@@ -1470,6 +1477,7 @@ function stepGame(s, dtMs){
   if (!s.dealt){ prepareTrip(s); ev.trip=true; }
   s.timeMs += dtMs;
   if (s.msgT>0) s.msgT -= dtMs;
+  if (s.redoT>0){ s.redoT -= dtMs; if (s.redoT<=0) redo(s); return ev; }
   if (s.beat==='clear'){
     s.beatT -= dtMs;
     if (s.beatT<=0){
@@ -1479,7 +1487,7 @@ function stepGame(s, dtMs){
     return ev;
   }
   s.tripLeft -= dtMs;
-  if (s.tripLeft<=0){ s.tripLeft=0; endTrip(s, false, 'time'); ev.tripEnd=true; }
+  if (s.tripLeft<=0 && !moreTime(s)){ s.tripLeft=0; endTrip(s, false, 'time'); ev.tripEnd=true; }
   return ev;
 }
 
@@ -1520,7 +1528,8 @@ if(!HEADLESS){
   const SS=2; cv.width=RUN.w*SS; cv.height=RUN.h*SS; ctx.setTransform(SS,0,0,SS,0,0);
   const reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   /* EVERY fresh run is dealt from today's seed (the seed layer is in <head>) */
-  function freshRun(){ try{ if(window.FB_SEED) window.FB_SEED.reseed(); }catch(e){} return newRun(); }
+  /* a free run is marked easy (26 Dec 2026): only it gets the kinder start. A paid run, and a restart in the middle of one, never does */
+  function freshRun(paid){ try{ if(window.FB_SEED) window.FB_SEED.reseed(); }catch(e){} const r=newRun(); if(!paid && !document.body.classList.contains('mode-paid')) r.easy=true; return r; }
   let s=freshRun(), active=true, prevPhase='play';
   /* the layout */
   const BAR_Y=RUN.top, BAR_H=52, MAP={ x:8, y:RUN.top+BAR_H+6, w:RUN.w-16, h:500 };
@@ -1777,8 +1786,8 @@ if(!HEADLESS){
   if (bk) bk.addEventListener('click', ()=>{ if (inBeatNow()){ next(s); return; } if (canAct()) doBack(); });
 
   // ---- engine contract (Paid layer arms/observes a run) ----
-  function startRun(){ s=freshRun(); active=true; prevPhase='play'; proj=null; rulesO.classList.remove('show'); overO.classList.remove('show'); paidO.classList.remove('show'); }
-  function idleForPaid(){ s=freshRun(); active=false; proj=null; }
+  function startRun(){ s=freshRun(true); active=true; prevPhase='play'; proj=null; rulesO.classList.remove('show'); overO.classList.remove('show'); paidO.classList.remove('show'); }
+  function idleForPaid(){ s=freshRun(true); active=false; proj=null; }
   function resumeFree(){ s=freshRun(); active=true; prevPhase='play'; proj=null; overO.classList.remove('show'); }
   window.GLOBOTEngine = { start:startRun, idle:idleForPaid, resumeFree:resumeFree, state:()=>s, shareResult, shareSecrets };
   function endRun(){ active=false; syncHUD();
